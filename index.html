@@ -72,7 +72,8 @@
       <label>You pay, $<input id="c-pay" type="number" min="1" step="0.01" value="20" required></label>
       <label>Ships to<select id="c-ship"><option>Local pickup</option><option>Printer ships to me</option><option>Printer ships to customer</option></select></label>
       <label class="w">Notes for the printer<textarea id="c-notes"></textarea></label>
-      <label class="w">Print files (STL, 3MF, STEP, OBJ or G-code, up to 50 MB each)<input id="c-files" type="file" multiple accept=".stl,.3mf,.step,.stp,.obj,.gcode,.bgcode"></label>
+      <label class="w">Print files (STL, 3MF, STEP, OBJ or G-code, up to 50 MB each)<input id="c-files" type="file" multiple></label>
+      <p class="w mut" id="c-picked"></p>
       <div class="w row"><button class="go" type="submit" id="cast-go">Cast job</button><span class="mut" id="cast-hint"></span></div>
     </form>
     <h2>Your cast jobs</h2>

@@ -328,7 +328,7 @@ $('castf').addEventListener('submit', async e => {
     toast(failed.length
       ? `Job cast, but these files didn't upload: ${failed.join(', ')}`
       : 'Job cast. Matching printers can see it now.');
-    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = '';
+    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; showPicked();
     await loadJobs();
   } finally {
     go.disabled = false;
@@ -336,6 +336,11 @@ $('castf').addEventListener('submit', async e => {
   }
 });
 $('castf').addEventListener('input', castHint);
+function showPicked() {
+  const list = [...$('c-files').files];
+  $('c-picked').textContent = list.length ? 'Attached: ' + list.map(f => `${f.name} (${mb(f.size)})`).join(', ') : '';
+}
+$('c-files').addEventListener('change', showPicked);
 
 // ---------- Live updates ----------
 let channel = null, poll = null, pending = null;
