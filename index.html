@@ -26,6 +26,13 @@
     <label>Password<input id="password" type="password" autocomplete="current-password" minlength="6" required></label>
     <button class="go" type="submit" id="auth-go">Sign in</button>
     <p class="msg" id="auth-msg" role="status"></p>
+    <button type="button" class="link" id="forgot">Forgot password?</button>
+  </form>
+  <form id="resetf" class="card" hidden>
+    <h2>Choose a new password</h2>
+    <label>New password<input id="newpw" type="password" autocomplete="new-password" minlength="6" required></label>
+    <button class="go" type="submit">Save new password</button>
+    <p class="msg" id="reset-msg" role="status"></p>
   </form>
 </main>
 

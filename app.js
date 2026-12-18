@@ -54,6 +54,7 @@ function setMode(up) {
   $('tab-up').setAttribute('aria-pressed', String(up));
   $('handle-l').hidden = !up;
   $('auth-go').textContent = up ? 'Create account' : 'Sign in';
+  $('forgot').hidden = up;
   $('password').autocomplete = up ? 'new-password' : 'current-password';
   $('auth-msg').textContent = '';
 }
@@ -86,6 +87,29 @@ $('authf').addEventListener('submit', async e => {
   } finally {
     $('auth-go').disabled = false;
   }
+});
+
+// Forgot password: email a link that brings them back here to set a new one.
+$('forgot').addEventListener('click', async () => {
+  const msg = $('auth-msg');
+  const email = $('email').value.trim();
+  if (!email) { msg.className = 'msg'; msg.textContent = 'Type your email above first, then tap Forgot password.'; return; }
+  $('forgot').disabled = true;
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $('forgot').disabled = false;
+  msg.className = error ? 'msg' : 'msg ok';
+  msg.textContent = error ? error.message : 'If that email has an account, a reset link is on its way. Open it on this device.';
+});
+
+let recovering = false;
+$('resetf').addEventListener('submit', async e => {
+  e.preventDefault();
+  const { error } = await sb.auth.updateUser({ password: $('newpw').value });
+  if (error) { $('reset-msg').textContent = error.message; return; }
+  recovering = false;
+  $('resetf').hidden = true; $('authf').hidden = false; $('newpw').value = '';
+  toast('Password changed.');
+  onSession((await sb.auth.getSession()).data.session);
 });
 
 // ---------- Loading data ----------
@@ -296,8 +320,19 @@ async function onSession(session) {
   if (me && me.id === session.user.id) return;
   await loadMe(session.user);
   $('auth').hidden = true; $('app').hidden = false;
+  document.querySelector('.seg').hidden = false;
   await loadJobs();
   stopLive(); startLive();
 }
-sb.auth.onAuthStateChange((_evt, session) => { setTimeout(() => onSession(session), 0); });
+sb.auth.onAuthStateChange((evt, session) => {
+  if (evt === 'PASSWORD_RECOVERY') {
+    recovering = true;
+    $('app').hidden = true; $('auth').hidden = false;
+    $('authf').hidden = true; $('resetf').hidden = false;
+    document.querySelector('.seg').hidden = true;
+    return;
+  }
+  if (recovering) return;
+  setTimeout(() => onSession(session), 0);
+});
 }

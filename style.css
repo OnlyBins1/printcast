@@ -56,3 +56,4 @@ button:disabled{opacity:.5;cursor:default}
 .empty{text-align:center;color:var(--mut);padding:36px 12px;background:var(--card);border:1px dashed var(--line);border-radius:12px}
 .mach{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--plate);color:#fff;padding:12px 18px;border-radius:10px;max-width:calc(100% - 32px);z-index:9;font-size:15px}
+button.link{background:none;border:0;color:var(--mut);text-decoration:underline;padding:0;min-height:44px;justify-self:start;font-weight:400;font-size:15px}
