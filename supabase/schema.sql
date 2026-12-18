@@ -41,7 +41,7 @@ create table if not exists public.jobs (
   notes text not null default '',
   status text not null default 'open'
     check (status in ('open','taken','printing','shipped','delivered','cancelled')),
-  taken_by uuid references public.profiles(id),
+  taken_by uuid references public.profiles(id) on delete set null,
   taken_at timestamptz,
   tracking text,
   created_at timestamptz not null default now()
