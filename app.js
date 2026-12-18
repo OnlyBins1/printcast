@@ -154,13 +154,33 @@ const TABS = () => [
   ...(isDispatcher ? [['cast', 'Cast jobs']] : [])
 ];
 
+const okThumb = t => typeof t === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t);
+function thumbRow(list) {
+  const pics = list.filter(f => okThumb(f.thumb));
+  return pics.length ? `<div class="thumbs">${pics.map(f => `<button type="button" data-zoom="${f.id}" aria-label="Show preview of ${esc(f.name)}"><img src="${f.thumb}" alt="Preview of ${esc(f.name)}" loading="lazy"></button>`).join('')}</div>` : '';
+}
+
+// Preview pictures are drawn by thumb.js, which is only loaded when casting.
+let thumbMod = null;
+async function thumbFor(file, colour) {
+  if (!/\.(stl|3mf|obj)$/i.test(file.name)) return null;
+  try {
+    thumbMod = thumbMod || await import('./thumb.js');
+    return await thumbMod.makeThumb(file, colour);
+  } catch (e) {
+    console.warn('Preview unavailable', e);
+    return null;
+  }
+}
+
 function fileLine(j) {
   const list = files.filter(f => f.job_id === j.id);
   if (!list.length) return '';
+  const pics = thumbRow(list);
   if (isDispatcher || j.taken_by === me.id)
-    return `<div class="files">${list.map(f => `<button type="button" data-dl="${f.id}" title="${esc(f.name)}">Download ${esc(f.name)}</button>`).join('')}</div>`;
+    return pics + `<div class="files">${list.map(f => `<button type="button" data-dl="${f.id}" title="${esc(f.name)}">Download ${esc(f.name)}</button>`).join('')}</div>`;
   const total = list.reduce((a, f) => a + Number(f.size_bytes), 0);
-  return `<div class="files"><span class="sub">${list.length} print file${list.length > 1 ? 's' : ''} · ${mb(total)} · download after you take the job</span></div>`;
+  return pics + `<div class="files"><span class="sub">${list.length} print file${list.length > 1 ? 's' : ''} · ${mb(total)} · download after you take the job</span></div>`;
 }
 
 function jobCard(j, actions = '', extra = '') {
@@ -263,6 +283,17 @@ document.addEventListener('click', async e => {
   }
   if (d.view) { view = d.view; render(); window.scrollTo(0, 0); return; }
 
+  if (d.zoom) {
+    const f = files.find(x => x.id === +d.zoom);
+    if (!f || !okThumb(f.thumb)) return;
+    $('zoom-img').src = f.thumb;
+    $('zoom-img').alt = 'Preview of ' + f.name;
+    $('zoom-cap').textContent = f.name;
+    $('zoom').hidden = false;
+    $('zoom-close').focus();
+    return;
+  }
+  if (b.id === 'zoom-close') { $('zoom').hidden = true; return; }
   if (d.dl) {
     const f = files.find(x => x.id === +d.dl);
     if (!f) return;
@@ -359,11 +390,16 @@ $('castf').addEventListener('submit', async e => {
     if (error) { toast(error.message); return; }
     const failed = [];
     for (const [i, f] of picked.entries()) {
+      go.textContent = `Preparing ${i + 1} of ${picked.length}…`;
+      const thumb = await thumbFor(f, row.color);
       go.textContent = `Uploading ${i + 1} of ${picked.length}…`;
       const path = `${job.id}/${Date.now()}-${safeName(f.name)}`;
       const up = await sb.storage.from('job-files').upload(path, f, { contentType: 'application/octet-stream' });
       if (up.error) { failed.push(f.name); continue; }
-      const rec = await sb.from('job_files').insert({ job_id: job.id, path, name: f.name, size_bytes: f.size });
+      const rec0 = { job_id: job.id, path, name: f.name, size_bytes: f.size };
+      let rec = await sb.from('job_files').insert(thumb ? { ...rec0, thumb } : rec0);
+      // If the preview can't be saved, still save the file.
+      if (rec.error && thumb) rec = await sb.from('job_files').insert(rec0);
       if (rec.error) failed.push(f.name);
     }
     toast(failed.length
@@ -382,6 +418,9 @@ function showPicked() {
   $('c-picked').textContent = list.length ? 'Attached: ' + list.map(f => `${f.name} (${mb(f.size)})`).join(', ') : '';
 }
 $('c-files').addEventListener('change', showPicked);
+
+$('zoom').addEventListener('click', e => { if (e.target === $('zoom')) $('zoom').hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('zoom').hidden = true; });
 
 // ---------- Push notifications ----------
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
