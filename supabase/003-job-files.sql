@@ -41,7 +41,7 @@ create policy "dispatcher or taker downloads job files" on storage.objects
   using (bucket_id = 'job-files' and (
     public.is_dispatcher()
     or exists (select 1 from public.jobs j
-               where j.id::text = (storage.foldername(name))[1]
+               where j.id::text = (storage.foldername(objects.name))[1]
                  and j.taken_by = auth.uid())
   ));
 
