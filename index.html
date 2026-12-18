@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PrintCast">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 <script type="importmap">{"imports":{"three":"./vendor/three-0.170.0/build/three.module.min.js"}}</script>
 </head>
 <body>
@@ -86,8 +86,8 @@
       <label>You pay, $<input id="c-pay" type="number" min="1" step="0.01" value="20" required></label>
       <label>Ships to<select id="c-ship"><option>Local pickup</option><option>Printer ships to me</option><option>Printer ships to customer</option></select></label>
       <label class="w">Notes for the printer<textarea id="c-notes"></textarea></label>
-      <label class="w">Print files (STL, 3MF, STEP, OBJ or G-code, up to 50 MB each)<input id="c-files" type="file" multiple></label>
-      <p class="w mut" id="c-picked"></p>
+      <div class="w files-in"><span>Print files: STL, 3MF, STEP, OBJ or G-code, up to 50 MB each</span><input id="c-files" type="file" multiple class="sr"><label for="c-files" class="addf">Add files</label></div>
+      <div class="w picks" id="c-picked"></div>
       <p class="w mut" id="c-est" aria-live="polite"></p>
       <div class="w row"><button class="go" type="submit" id="cast-go">Cast job</button><span class="mut" id="cast-hint"></span></div>
     </form>
@@ -103,8 +103,8 @@
 
 <div id="toast" role="status" hidden></div>
 
-<script src="config.js?v=14"></script>
+<script src="config.js?v=15"></script>
 <script src="vendor/supabase-2.45.4.js"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

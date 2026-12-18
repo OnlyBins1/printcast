@@ -1,6 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
-const APP_VERSION = '14';   // keep in step with ?v= in index.html
+const APP_VERSION = '15';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -49,7 +49,7 @@ function ago(ts) {
 const fits = j => machines.some(m => m.materials.includes(j.material) && m.bed_mm >= j.max_part_mm);
 const FILE_TYPES = ['stl', '3mf', 'step', 'stp', 'obj', 'gcode', 'bgcode'];
 const MAX_FILE = 50 * 1024 * 1024;
-const mb = n => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
+const mb = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const safeName = n => n.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120);
 // ---------- Print time estimates ----------
 // Average plastic flow including travel and acceleration, mm³ per second.
@@ -437,7 +437,7 @@ $('castf').addEventListener('submit', async e => {
     due_date: $('c-due').value, pay_cents: Math.round(+$('c-pay').value * 100),
     ship: $('c-ship').value, notes: $('c-notes').value.trim()
   };
-  const picked = [...$('c-files').files];
+  const picked = [...pickedFiles];
   const bad = picked.find(f => !FILE_TYPES.includes(f.name.split('.').pop().toLowerCase()));
   if (bad) { toast(`${bad.name} isn't a print file. Use STL, 3MF, STEP, OBJ or G-code.`); return; }
   const big = picked.find(f => f.size > MAX_FILE);
@@ -472,7 +472,7 @@ $('castf').addEventListener('submit', async e => {
       : noPreview.length
         ? `Job cast, but no preview for ${noPreview.join('; ')}`
         : 'Job cast. Matching printers can see it now.', failed.length || noPreview.length ? 12000 : 3500);
-    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; analysed.clear(); autoHours = false; showPicked();
+    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; pickedFiles = []; analysed.clear(); autoHours = false; showPicked();
     await loadJobs();
   } finally {
     go.disabled = false;
@@ -480,23 +480,29 @@ $('castf').addEventListener('submit', async e => {
   }
 });
 $('castf').addEventListener('input', castHint);
-// When files are picked, measure them and fill in Print hours for a Fast printer.
+// Files attached to the job being cast. Picking more adds to the list;
+// each row has a Remove button. Files are measured as they're added.
+let pickedFiles = [];
 let autoHours = false;
+function renderPicked() {
+  $('c-picked').innerHTML = pickedFiles.map((f, i) => {
+    const a = analysed.get(f);
+    const pic = a && okThumb(a.thumb) ? `<img src="${a.thumb}" alt="">` : '<span class="nopic"></span>';
+    return `<div class="pick">${pic}<div><b>${esc(f.name)}</b><div class="sub">${mb(f.size)}</div></div><button type="button" data-unpick="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></div>`;
+  }).join('');
+}
 async function showPicked() {
-  const list = [...$('c-files').files];
-  $('c-picked').textContent = list.length ? 'Attached: ' + list.map(f => `${f.name} (${mb(f.size)})`).join(', ') : '';
+  renderPicked();
   $('c-est').textContent = '';
-  if (!list.length) return;
+  if (!pickedFiles.length) return;
   $('c-est').textContent = 'Measuring the files…';
-  const res = [];
-  for (const f of list) res.push(await analyse(f, $('c-col').value.trim()));
+  for (const f of [...pickedFiles]) { await analyse(f, $('c-col').value.trim()); renderPicked(); }
   fillHours();
 }
 function fillHours() {
-  const list = [...$('c-files').files];
-  const stats = list.map(f => analysed.get(f)?.stats).filter(hasStats);
+  const stats = pickedFiles.map(f => analysed.get(f)?.stats).filter(hasStats);
   if (!stats.length) {
-    $('c-est').textContent = list.length ? "Couldn't measure these files, so enter the print hours yourself." : '';
+    $('c-est').textContent = pickedFiles.length ? "Couldn't measure these files, so enter the print hours yourself." : '';
     return;
   }
   const h = estimateHours(stats, +$('c-qty').value || 1, 'fast');
@@ -505,7 +511,21 @@ function fillHours() {
   $('c-est').textContent = `Print hours estimated from the file${stats.length > 1 ? 's' : ''} for a Fast printer (about ${fmtHours(h)}). Change it if you know better. Printers see an estimate for their own machines.`;
   castHint();
 }
-$('c-files').addEventListener('change', showPicked);
+$('c-files').addEventListener('change', () => {
+  for (const f of $('c-files').files)
+    if (!pickedFiles.some(p => p.name === f.name && p.size === f.size)) pickedFiles.push(f);
+  $('c-files').value = '';   // so the same file can be picked again after removing it
+  showPicked();
+});
+$('c-picked').addEventListener('click', e => {
+  const b = e.target.closest('[data-unpick]');
+  if (!b) return;
+  const f = pickedFiles.splice(+b.dataset.unpick, 1)[0];
+  analysed.delete(f);
+  renderPicked();
+  if (autoHours || !pickedFiles.length) fillHours();
+});
+
 $('c-qty').addEventListener('input', () => { if (autoHours) fillHours(); });
 $('c-hrs').addEventListener('input', () => { autoHours = false; });
 
