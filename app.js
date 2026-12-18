@@ -241,6 +241,8 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const d = b.dataset;
   if (b.id === 'out') { await sb.auth.signOut(); return; }
+  if (b.id === 'notify-on') { notifyOn(b); return; }
+  if (b.id === 'notify-off') { notifyOff(b); return; }
 
   // Buttons that delete or cancel need a second tap within 4 seconds.
   if (d.confirm && !d.armed) {
@@ -381,6 +383,70 @@ function showPicked() {
 }
 $('c-files').addEventListener('change', showPicked);
 
+// ---------- Push notifications ----------
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let swReg = null;
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; renderNotify(); }).catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'refresh') loadJobs(); });
+}
+function b64ToBytes(s) {
+  const pad = '='.repeat((4 - s.length % 4) % 4);
+  const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function renderNotify() {
+  const text = $('notify-text'), acts = $('notify-actions');
+  if (!text) return;
+  acts.innerHTML = '';
+  if (!pushSupported) {
+    text.textContent = isIOS && !isStandalone
+      ? 'On iPhone, alerts need PrintCast on your Home Screen. In Safari, tap the Share button, then Add to Home Screen. Open PrintCast from the new icon, sign in, and come back here.'
+      : "This browser can't show notifications. Try Chrome, Edge, Firefox or Safari.";
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    text.textContent = "Notifications are blocked for PrintCast. Allow them in your browser or phone settings, then reload.";
+    return;
+  }
+  const sub = swReg && await swReg.pushManager.getSubscription();
+  if (sub) {
+    text.textContent = "Alerts are on for this device. You'll get one when a job that fits your printers is cast.";
+    acts.innerHTML = '<button type="button" id="notify-off">Turn off on this device</button>';
+  } else {
+    text.textContent = 'Get a notification on this device when a job that fits your printers is cast.';
+    acts.innerHTML = '<button type="button" class="go" id="notify-on">Turn on alerts</button>';
+  }
+}
+async function notifyOn(b) {
+  b.disabled = true;
+  try {
+    if (!swReg) swReg = await navigator.serviceWorker.ready;
+    if (await Notification.requestPermission() !== 'granted') { renderNotify(); return; }
+    const sub = await swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(window.PRINTCAST.vapidPublicKey) });
+    const j = sub.toJSON();
+    const { error } = await sb.from('push_subscriptions').upsert(
+      { user_id: me.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+    if (error) { await sub.unsubscribe(); throw error; }
+    toast('Alerts are on for this device.');
+  } catch (err) {
+    toast('Could not turn on alerts: ' + (err.message || err));
+  }
+  renderNotify();
+}
+async function notifyOff(b) {
+  b.disabled = true;
+  const sub = swReg && await swReg.pushManager.getSubscription();
+  if (sub) {
+    await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+    await sub.unsubscribe();
+  }
+  toast('Alerts are off for this device.');
+  renderNotify();
+}
+
 // ---------- Live updates ----------
 let channel = null, poll = null, pending = null;
 const soon = () => { clearTimeout(pending); pending = setTimeout(loadJobs, 300); };
@@ -417,6 +483,7 @@ async function onSession(session) {
   $('auth').hidden = true; $('app').hidden = false;
   document.querySelector('.seg').hidden = false;
   await loadJobs();
+  renderNotify();
   stopLive(); startLive();
 }
 sb.auth.onAuthStateChange((evt, session) => {
