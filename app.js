@@ -18,12 +18,12 @@ let view = 'feed';
 let signUpMode = false;
 
 // ---------- Small helpers ----------
-function toast(text) {
+function toast(text, ms = 3500) {
   const t = $('toast');
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
+  toast.timer = setTimeout(() => { t.hidden = true; }, ms);
 }
 function localISO(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -162,13 +162,17 @@ function thumbRow(list) {
 
 // Preview pictures are drawn by thumb.js, which is only loaded when casting.
 let thumbMod = null;
+let thumbError = '';
 async function thumbFor(file, colour) {
+  thumbError = '';
   if (!/\.(stl|3mf|obj)$/i.test(file.name)) return null;
   try {
     thumbMod = thumbMod || await import('./thumb.js');
-    return await thumbMod.makeThumb(file, colour);
+    const t = await thumbMod.makeThumb(file, colour);
+    if (!t) thumbError = thumbMod.lastError || 'could not draw it';
+    return t;
   } catch (e) {
-    console.warn('Preview unavailable', e);
+    thumbError = 'preview tool did not load (' + (e.message || e) + ')';
     return null;
   }
 }
@@ -388,10 +392,11 @@ $('castf').addEventListener('submit', async e => {
   try {
     const { data: job, error } = await sb.from('jobs').insert(row).select('id').single();
     if (error) { toast(error.message); return; }
-    const failed = [];
+    const failed = [], noPreview = [];
     for (const [i, f] of picked.entries()) {
       go.textContent = `Preparing ${i + 1} of ${picked.length}…`;
       const thumb = await thumbFor(f, row.color);
+      if (!thumb && thumbError) noPreview.push(`${f.name}: ${thumbError}`);
       go.textContent = `Uploading ${i + 1} of ${picked.length}…`;
       const path = `${job.id}/${Date.now()}-${safeName(f.name)}`;
       const up = await sb.storage.from('job-files').upload(path, f, { contentType: 'application/octet-stream' });
@@ -399,12 +404,17 @@ $('castf').addEventListener('submit', async e => {
       const rec0 = { job_id: job.id, path, name: f.name, size_bytes: f.size };
       let rec = await sb.from('job_files').insert(thumb ? { ...rec0, thumb } : rec0);
       // If the preview can't be saved, still save the file.
-      if (rec.error && thumb) rec = await sb.from('job_files').insert(rec0);
+      if (rec.error && thumb) {
+        noPreview.push(`${f.name}: preview not saved (${rec.error.message})`);
+        rec = await sb.from('job_files').insert(rec0);
+      }
       if (rec.error) failed.push(f.name);
     }
     toast(failed.length
       ? `Job cast, but these files didn't upload: ${failed.join(', ')}`
-      : 'Job cast. Matching printers can see it now.');
+      : noPreview.length
+        ? `Job cast, but no preview for ${noPreview.join('; ')}`
+        : 'Job cast. Matching printers can see it now.', failed.length || noPreview.length ? 12000 : 3500);
     $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; showPicked();
     await loadJobs();
   } finally {

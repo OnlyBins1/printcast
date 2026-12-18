@@ -7,6 +7,7 @@ import { OBJLoader } from './vendor/three-0.170.0/examples/jsm/loaders/OBJLoader
 
 const SIZE = 480;
 export const PREVIEWABLE = ['stl', '3mf', 'obj'];
+export let lastError = '';
 
 // Common filament colour names -> render colour. Anything else renders orange.
 const COLOURS = {
@@ -46,9 +47,10 @@ export async function makeThumb(file, colourName) {
   const ext = file.name.split('.').pop().toLowerCase();
   if (!PREVIEWABLE.includes(ext)) return null;
   let renderer;
+  lastError = '';
   try {
     const obj = await load(file);
-    if (!obj) return null;
+    if (!obj) { lastError = 'file could not be read'; return null; }
 
     const mat = new THREE.MeshStandardMaterial({ color: colourFor(colourName), roughness: 0.55, metalness: 0.05 });
     obj.traverse(o => {
@@ -61,7 +63,7 @@ export async function makeThumb(file, colourName) {
     // Centre the model and sit it on the bed.
     obj.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(obj);
-    if (box.isEmpty()) return null;
+    if (box.isEmpty()) { lastError = 'file has no shape in it'; return null; }
     const size = box.getSize(new THREE.Vector3());
     const centre = box.getCenter(new THREE.Vector3());
     const wrap = new THREE.Group();
@@ -100,9 +102,11 @@ export async function makeThumb(file, colourName) {
 
     mat.dispose();
     obj.traverse(o => o.geometry && o.geometry.dispose());
-    return url.startsWith('data:image/jpeg') ? url : null;
+    if (!url.startsWith('data:image/jpeg')) { lastError = 'this browser could not save the picture'; return null; }
+    return url;
   } catch (e) {
     console.warn('Preview failed for', file.name, e);
+    lastError = e && e.message ? e.message : String(e);
     return null;
   } finally {
     if (renderer) { renderer.dispose(); renderer.forceContextLoss(); }
