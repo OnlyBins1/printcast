@@ -1,6 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
-const APP_VERSION = '17';   // keep in step with ?v= in index.html
+const APP_VERSION = '18';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -94,8 +94,8 @@ function estimateLine(j) {
   if (!stats.length) return '';
   const mine = machines.filter(m => m.materials.includes(j.material) && m.bed_mm >= j.max_part_mm);
   if (!mine.length) return '';
-  const parts = mine.map(m => `about <i>${fmtHours(estimateHours(stats, j.qty, m.speed))}</i> on your ${esc(m.model)}`);
-  return `<p class="est">Estimated print time: ${parts.join(' · ')}</p>`;
+  const rows = mine.map(m => `<li><span>${esc(m.model)}</span> about <i>${fmtHours(estimateHours(stats, j.qty, m.speed))}</i></li>`);
+  return `<div class="est">Estimated print time:<ul class="times">${rows.join('')}</ul></div>`;
 }
 
 const STATUS = { open: 'Open', taken: 'Taken', printing: 'Printing', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' };
