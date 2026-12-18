@@ -8,6 +8,27 @@ import { OBJLoader } from './vendor/three-0.170.0/examples/jsm/loaders/OBJLoader
 const SIZE = 480;
 export const PREVIEWABLE = ['stl', '3mf', 'obj'];
 export let lastError = '';
+export let lastStats = null;   // { volume_mm3, area_mm2, height_mm } of the last file
+
+// Solid volume and surface area of every mesh, in world space (mm).
+function measure(obj) {
+  let volume = 0, area = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const t = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
+  obj.traverse(o => {
+    if (!o.isMesh || !o.geometry) return;
+    const pos = o.geometry.attributes.position, idx = o.geometry.index;
+    const n = idx ? idx.count : pos.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      a.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(o.matrixWorld);
+      b.fromBufferAttribute(pos, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(o.matrixWorld);
+      c.fromBufferAttribute(pos, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(o.matrixWorld);
+      volume += a.dot(t.crossVectors(b, c)) / 6;
+      area += u.subVectors(b, a).cross(w.subVectors(c, a)).length() / 2;
+    }
+  });
+  return { volume_mm3: Math.abs(volume), area_mm2: area };
+}
 
 // Common filament colour names -> render colour. Anything else renders orange.
 const COLOURS = {
@@ -48,6 +69,7 @@ export async function makeThumb(file, colourName) {
   if (!PREVIEWABLE.includes(ext)) return null;
   let renderer;
   lastError = '';
+  lastStats = null;
   try {
     const obj = await load(file);
     if (!obj) { lastError = 'file could not be read'; return null; }
@@ -66,6 +88,7 @@ export async function makeThumb(file, colourName) {
     if (box.isEmpty()) { lastError = 'file has no shape in it'; return null; }
     const size = box.getSize(new THREE.Vector3());
     const centre = box.getCenter(new THREE.Vector3());
+    lastStats = { ...measure(obj), height_mm: size.y };
     const wrap = new THREE.Group();
     obj.position.sub(new THREE.Vector3(centre.x, box.min.y, centre.z));
     wrap.add(obj);

@@ -68,3 +68,8 @@ button.link{background:none;border:0;color:var(--mut);text-decoration:underline;
 #zoom img{width:min(92vw,480px);height:auto;border-radius:12px}
 #zoom figcaption{color:#ecedef;font-size:15px;text-align:center;overflow-wrap:anywhere}
 #zoom button{background:#ecedef;color:#0f1012;border:0}
+.est{grid-column:1/-1;margin:2px 0 0;font-size:15px;color:var(--mut)}
+.est i{font-style:normal;color:var(--ink);font-weight:600}
+.spd{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:14px}
+.spd select{min-height:40px;padding:6px 8px;width:auto;max-width:100%}
+.mach>div{min-width:0}

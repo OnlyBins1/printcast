@@ -1,6 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
-const APP_VERSION = '13';   // keep in step with ?v= in index.html
+const APP_VERSION = '14';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -51,6 +51,37 @@ const FILE_TYPES = ['stl', '3mf', 'step', 'stp', 'obj', 'gcode', 'bgcode'];
 const MAX_FILE = 50 * 1024 * 1024;
 const mb = n => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
 const safeName = n => n.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120);
+// ---------- Print time estimates ----------
+// Average plastic flow including travel and acceleration, mm³ per second.
+const SPEEDS = {
+  standard: { label: 'Standard', eg: 'Ender 3, Prusa MK3', flow: 4, layerSec: 3 },
+  fast: { label: 'Fast', eg: 'Prusa MK4, Ender 3 V3', flow: 9, layerSec: 2 },
+  high: { label: 'High-speed', eg: 'Bambu, Creality K1, Voron', flow: 14, layerSec: 2 }
+};
+const hasStats = f => f && f.volume_mm3 > 0 && f.area_mm2 > 0 && f.height_mm > 0;
+// Walls and top/bottom are roughly 1 mm of solid plastic over the surface;
+// the inside is about 15% infill. Plus layer changes, and 5 minutes of warm-up.
+function estimateHours(stats, qty, speed) {
+  const s = SPEEDS[speed] || SPEEDS.fast;
+  let sec = 0;
+  for (const f of stats) {
+    const shell = Math.min(f.volume_mm3, f.area_mm2 * 1.0);
+    const plastic = shell + Math.max(0, f.volume_mm3 - shell) * 0.15;
+    sec += plastic / s.flow + (f.height_mm / 0.2) * s.layerSec;
+  }
+  return (sec * Math.max(1, qty) + 300) / 3600;
+}
+const fmtHours = h => h < 1 ? `${Math.max(5, Math.round(h * 12) * 5)} min` : `${(Math.round(h * 2) / 2).toString()} h`;
+
+function estimateLine(j) {
+  const stats = files.filter(f => f.job_id === j.id && hasStats(f));
+  if (!stats.length) return '';
+  const mine = machines.filter(m => m.materials.includes(j.material) && m.bed_mm >= j.max_part_mm);
+  if (!mine.length) return '';
+  const parts = mine.map(m => `about <i>${fmtHours(estimateHours(stats, j.qty, m.speed))}</i> on your ${esc(m.model)}`);
+  return `<p class="est">Estimated print time: ${parts.join(' · ')}</p>`;
+}
+
 const STATUS = { open: 'Open', taken: 'Taken', printing: 'Printing', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' };
 
 // ---------- Sign in / sign up ----------
@@ -163,19 +194,24 @@ function thumbRow(list) {
 
 // Preview pictures are drawn by thumb.js, which is only loaded when casting.
 let thumbMod = null;
-let thumbError = '';
-async function thumbFor(file, colour) {
-  thumbError = '';
-  if (!/\.(stl|3mf|obj)$/i.test(file.name)) return null;
-  try {
-    thumbMod = thumbMod || await import('./thumb.js?v=' + APP_VERSION);
-    const t = await thumbMod.makeThumb(file, colour);
-    if (!t) thumbError = thumbMod.lastError || 'could not draw it';
-    return t;
-  } catch (e) {
-    thumbError = 'preview tool did not load (' + (e.message || e) + ')';
-    return null;
+const analysed = new Map();   // File -> { thumb, stats, error }, made when the file is picked
+async function analyse(file, colour) {
+  const key = file;
+  const hit = analysed.get(key);
+  if (hit && hit.colour === colour) return hit;
+  let res = { thumb: null, stats: null, error: '', colour };
+  if (/\.(stl|3mf|obj)$/i.test(file.name)) {
+    try {
+      thumbMod = thumbMod || await import('./thumb.js?v=' + APP_VERSION);
+      res.thumb = await thumbMod.makeThumb(file, colour);
+      res.stats = thumbMod.lastStats;
+      if (!res.thumb) res.error = thumbMod.lastError || 'could not draw it';
+    } catch (e) {
+      res.error = 'preview tool did not load (' + (e.message || e) + ')';
+    }
   }
+  analysed.set(key, res);
+  return res;
 }
 
 function fileLine(j) {
@@ -198,11 +234,14 @@ function jobCard(j, actions = '', extra = '') {
     <div class="spec"><span><i>${esc(j.material)}</i></span><span><i>${esc(j.color)}</i></span>
       <span>×<i>${esc(j.qty)}</i></span><span><i>${esc(j.print_hours)}</i> h printing</span>
       <span>up to <i>${esc(j.max_part_mm)}</i> mm</span><span><i>${esc(dueText(j.due_date))}</i></span><span>${esc(j.ship)}</span></div>
+    ${view === 'feed' || view === 'work' ? estimateLine(j) : ''}
     ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}
     ${fileLine(j)}
     ${actions ? `<div class="act">${actions}</div>` : ''}
   </article>`;
 }
+
+const speedOptions = cur => Object.entries(SPEEDS).map(([k, s]) => `<option value="${k}"${k === (cur || 'fast') ? ' selected' : ''}>${s.label} (${s.eg})</option>`).join('');
 
 function render() {
   $('me').innerHTML = `${esc(me.handle)}${isDispatcher ? ' · dispatcher' : ''} <button type="button" id="out">Sign out</button>`;
@@ -233,7 +272,8 @@ function render() {
   }).join('') : `<div class="empty">Jobs you take show up here.</div>`;
 
   // My printers
-  $('machines').innerHTML = machines.length ? machines.map(m => `<div class="mach"><div><b>${esc(m.model)}</b><div class="sub">${esc(m.bed_mm)} mm bed · ${esc(m.materials.join(', ') || 'no materials')}</div></div><button type="button" data-delm="${m.id}">Remove</button></div>`).join('') : '';
+  $('machines').innerHTML = machines.length ? machines.map(m => `<div class="mach"><div><b>${esc(m.model)}</b><div class="sub">${esc(m.bed_mm)} mm bed · ${esc(m.materials.join(', ') || 'no materials')}</div>
+    <label class="spd">Speed<select data-speed-m="${m.id}">${speedOptions(m.speed)}</select></label></div><button type="button" data-delm="${m.id}" data-confirm="Tap again to remove">Remove</button></div>`).join('') : '';
 
   // Cast (dispatcher)
   if (isDispatcher) {
@@ -362,12 +402,25 @@ async function removeJobs(ids) {
   return n;
 }
 
+// Changing a printer's speed saves straight away.
+$('machines').addEventListener('change', async e => {
+  const sel = e.target.closest('[data-speed-m]');
+  if (!sel) return;
+  const id = +sel.dataset.speedM;
+  const { error } = await sb.from('machines').update({ speed: sel.value }).eq('id', id);
+  if (error) { toast('Could not save: ' + error.message); return; }
+  const m = machines.find(x => x.id === id);
+  if (m) m.speed = sel.value;
+  toast('Speed saved. Time estimates updated.');
+  render();
+});
+
 $('machf').addEventListener('submit', async e => {
   e.preventDefault();
   const mats = [...document.querySelectorAll('#m-mats input:checked')].map(i => i.value);
   if (!mats.length) { toast('Tick at least one material.'); return; }
   const { data, error } = await sb.from('machines')
-    .insert({ model: $('m-model').value.trim(), bed_mm: +$('m-bed').value, materials: mats })
+    .insert({ model: $('m-model').value.trim(), bed_mm: +$('m-bed').value, materials: mats, speed: $('m-speed').value })
     .select().single();
   if (error) { toast(error.message); return; }
   machines.push(data);
@@ -398,16 +451,17 @@ $('castf').addEventListener('submit', async e => {
     const failed = [], noPreview = [];
     for (const [i, f] of picked.entries()) {
       go.textContent = `Preparing ${i + 1} of ${picked.length}…`;
-      const thumb = await thumbFor(f, row.color);
+      const { thumb, stats, error: thumbError } = await analyse(f, row.color);
       if (!thumb && thumbError) noPreview.push(`${f.name}: ${thumbError}`);
       go.textContent = `Uploading ${i + 1} of ${picked.length}…`;
       const path = `${job.id}/${Date.now()}-${safeName(f.name)}`;
       const up = await sb.storage.from('job-files').upload(path, f, { contentType: 'application/octet-stream' });
       if (up.error) { failed.push(f.name); continue; }
       const rec0 = { job_id: job.id, path, name: f.name, size_bytes: f.size };
-      let rec = await sb.from('job_files').insert(thumb ? { ...rec0, thumb } : rec0);
+      const extra = { ...(thumb ? { thumb } : {}), ...(hasStats(stats) ? stats : {}) };
+      let rec = await sb.from('job_files').insert({ ...rec0, ...extra });
       // If the preview can't be saved, still save the file.
-      if (rec.error && thumb) {
+      if (rec.error && Object.keys(extra).length) {
         noPreview.push(`${f.name}: preview not saved (${rec.error.message})`);
         rec = await sb.from('job_files').insert(rec0);
       }
@@ -418,7 +472,7 @@ $('castf').addEventListener('submit', async e => {
       : noPreview.length
         ? `Job cast, but no preview for ${noPreview.join('; ')}`
         : 'Job cast. Matching printers can see it now.', failed.length || noPreview.length ? 12000 : 3500);
-    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; showPicked();
+    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; analysed.clear(); autoHours = false; showPicked();
     await loadJobs();
   } finally {
     go.disabled = false;
@@ -426,11 +480,34 @@ $('castf').addEventListener('submit', async e => {
   }
 });
 $('castf').addEventListener('input', castHint);
-function showPicked() {
+// When files are picked, measure them and fill in Print hours for a Fast printer.
+let autoHours = false;
+async function showPicked() {
   const list = [...$('c-files').files];
   $('c-picked').textContent = list.length ? 'Attached: ' + list.map(f => `${f.name} (${mb(f.size)})`).join(', ') : '';
+  $('c-est').textContent = '';
+  if (!list.length) return;
+  $('c-est').textContent = 'Measuring the files…';
+  const res = [];
+  for (const f of list) res.push(await analyse(f, $('c-col').value.trim()));
+  fillHours();
+}
+function fillHours() {
+  const list = [...$('c-files').files];
+  const stats = list.map(f => analysed.get(f)?.stats).filter(hasStats);
+  if (!stats.length) {
+    $('c-est').textContent = list.length ? "Couldn't measure these files, so enter the print hours yourself." : '';
+    return;
+  }
+  const h = estimateHours(stats, +$('c-qty').value || 1, 'fast');
+  $('c-hrs').value = Math.max(0.5, Math.round(h * 2) / 2);
+  autoHours = true;
+  $('c-est').textContent = `Print hours estimated from the file${stats.length > 1 ? 's' : ''} for a Fast printer (about ${fmtHours(h)}). Change it if you know better. Printers see an estimate for their own machines.`;
+  castHint();
 }
 $('c-files').addEventListener('change', showPicked);
+$('c-qty').addEventListener('input', () => { if (autoHours) fillHours(); });
+$('c-hrs').addEventListener('input', () => { autoHours = false; });
 
 $('zoom').addEventListener('click', e => { if (e.target === $('zoom')) $('zoom').hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('zoom').hidden = true; });
