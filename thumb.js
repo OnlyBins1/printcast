@@ -78,17 +78,10 @@ export async function makeThumb(file, colourName) {
     sun.position.set(1, 2, 1.5);
     scene.add(sun);
 
-    // A bed plate under the model, a bit larger than its footprint.
-    const r = Math.max(size.x, size.z) * 0.75 + 1;
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(r, r, Math.max(size.y, r) * 0.02, 64),
-      new THREE.MeshStandardMaterial({ color: 0x3a3d43, roughness: 0.9 }));
-    plate.position.y = -plate.geometry.parameters.height / 2;
-    scene.add(plate);
-
     // Camera from the front-right, above, framing the whole model.
     const radius = size.length() / 2;
     const cam = new THREE.PerspectiveCamera(30, 1, radius / 100, radius * 100);
-    const dist = radius / Math.sin(THREE.MathUtils.degToRad(15)) * 1.3;
+    const dist = radius / Math.sin(THREE.MathUtils.degToRad(15)) * 1.15;
     const target = new THREE.Vector3(0, size.y / 2, 0);
     cam.position.copy(target).add(new THREE.Vector3(1, 0.8, 1.3).normalize().multiplyScalar(dist));
     cam.lookAt(target);
