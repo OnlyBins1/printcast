@@ -54,6 +54,9 @@ button:disabled{opacity:.5;cursor:default}
 .tag{display:inline-block;font-size:13px;padding:2px 10px;border-radius:99px;background:var(--bg);white-space:nowrap}
 .tag.open{background:var(--acc);color:#fff}.tag.done{background:var(--ok);color:#fff}
 .empty{text-align:center;color:var(--mut);padding:36px 12px;background:var(--card);border:1px dashed var(--line);border-radius:12px}
+.files{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.files button{min-height:40px;font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.files .sub{align-self:center}
 .mach{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--plate);color:#fff;padding:12px 18px;border-radius:10px;max-width:calc(100% - 32px);z-index:9;font-size:15px}
 button.link{background:none;border:0;color:var(--mut);text-decoration:underline;padding:0;min-height:44px;justify-self:start;font-weight:400;font-size:15px}

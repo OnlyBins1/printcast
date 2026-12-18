@@ -12,6 +12,7 @@ let isDispatcher = false;
 let machines = [];      // my machines
 let jobs = [];
 let passes = [];        // { job_id, printer_id }
+let files = [];         // job_files rows
 let handles = {};       // user id -> handle
 let view = 'feed';
 let signUpMode = false;
@@ -45,6 +46,10 @@ function ago(ts) {
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 const fits = j => machines.some(m => m.materials.includes(j.material) && m.bed_mm >= j.max_part_mm);
+const FILE_TYPES = ['stl', '3mf', 'step', 'stp', 'obj', 'gcode', 'bgcode'];
+const MAX_FILE = 50 * 1024 * 1024;
+const mb = n => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
+const safeName = n => n.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120);
 const STATUS = { open: 'Open', taken: 'Taken', printing: 'Printing', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' };
 
 // ---------- Sign in / sign up ----------
@@ -127,14 +132,16 @@ async function loadMe(user) {
 
 async function loadJobs() {
   if (!me) return;
-  const [{ data: j, error }, { data: p }, { data: h }] = await Promise.all([
+  const [{ data: j, error }, { data: p }, { data: h }, { data: f }] = await Promise.all([
     sb.from('jobs').select('*').order('created_at', { ascending: false }),
     sb.from('job_passes').select('job_id, printer_id'),
-    sb.from('profiles').select('id, handle')
+    sb.from('profiles').select('id, handle'),
+    sb.from('job_files').select('*').order('id')
   ]);
   if (error) { toast('Could not load jobs: ' + error.message); return; }
   jobs = j || [];
   passes = p || [];
+  files = f || [];
   handles = Object.fromEntries((h || []).map(x => [x.id, x.handle]));
   render();
 }
@@ -147,6 +154,15 @@ const TABS = () => [
   ...(isDispatcher ? [['cast', 'Cast jobs']] : [])
 ];
 
+function fileLine(j) {
+  const list = files.filter(f => f.job_id === j.id);
+  if (!list.length) return '';
+  if (isDispatcher || j.taken_by === me.id)
+    return `<div class="files">${list.map(f => `<button type="button" data-dl="${f.id}" title="${esc(f.name)}">Download ${esc(f.name)}</button>`).join('')}</div>`;
+  const total = list.reduce((a, f) => a + Number(f.size_bytes), 0);
+  return `<div class="files"><span class="sub">${list.length} print file${list.length > 1 ? 's' : ''} · ${mb(total)} · download after you take the job</span></div>`;
+}
+
 function jobCard(j, actions = '', extra = '') {
   const rate = (j.pay_cents / 100 / j.print_hours).toFixed(2);
   return `<article class="job">
@@ -156,6 +172,7 @@ function jobCard(j, actions = '', extra = '') {
       <span>×<i>${esc(j.qty)}</i></span><span><i>${esc(j.print_hours)}</i> h printing</span>
       <span>up to <i>${esc(j.max_part_mm)}</i> mm</span><span><i>${esc(dueText(j.due_date))}</i></span><span>${esc(j.ship)}</span></div>
     ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}
+    ${fileLine(j)}
     ${actions ? `<div class="act">${actions}</div>` : ''}
   </article>`;
 }
@@ -220,6 +237,16 @@ document.addEventListener('click', async e => {
   if (b.id === 'out') { await sb.auth.signOut(); return; }
   if (d.view) { view = d.view; render(); window.scrollTo(0, 0); return; }
 
+  if (d.dl) {
+    const f = files.find(x => x.id === +d.dl);
+    if (!f) return;
+    b.disabled = true;
+    const { data, error } = await sb.storage.from('job-files').createSignedUrl(f.path, 600, { download: f.name });
+    b.disabled = false;
+    if (error) { toast('Could not get the file: ' + error.message); return; }
+    location.href = data.signedUrl;
+    return;
+  }
   if (d.take) {
     b.disabled = true;
     const { error } = await sb.rpc('take_job', { p_job: +d.take });
@@ -278,11 +305,35 @@ $('castf').addEventListener('submit', async e => {
     due_date: $('c-due').value, pay_cents: Math.round(+$('c-pay').value * 100),
     ship: $('c-ship').value, notes: $('c-notes').value.trim()
   };
-  const { error } = await sb.from('jobs').insert(row);
-  if (error) { toast(error.message); return; }
-  toast('Job cast. Matching printers can see it now.');
-  $('c-name').value = ''; $('c-notes').value = '';
-  await loadJobs();
+  const picked = [...$('c-files').files];
+  const bad = picked.find(f => !FILE_TYPES.includes(f.name.split('.').pop().toLowerCase()));
+  if (bad) { toast(`${bad.name} isn't a print file. Use STL, 3MF, STEP, OBJ or G-code.`); return; }
+  const big = picked.find(f => f.size > MAX_FILE);
+  if (big) { toast(`${big.name} is ${mb(big.size)}. The limit is 50 MB per file.`); return; }
+
+  const go = $('cast-go');
+  go.disabled = true;
+  try {
+    const { data: job, error } = await sb.from('jobs').insert(row).select('id').single();
+    if (error) { toast(error.message); return; }
+    const failed = [];
+    for (const [i, f] of picked.entries()) {
+      go.textContent = `Uploading ${i + 1} of ${picked.length}…`;
+      const path = `${job.id}/${Date.now()}-${safeName(f.name)}`;
+      const up = await sb.storage.from('job-files').upload(path, f, { contentType: 'application/octet-stream' });
+      if (up.error) { failed.push(f.name); continue; }
+      const rec = await sb.from('job_files').insert({ job_id: job.id, path, name: f.name, size_bytes: f.size });
+      if (rec.error) failed.push(f.name);
+    }
+    toast(failed.length
+      ? `Job cast, but these files didn't upload: ${failed.join(', ')}`
+      : 'Job cast. Matching printers can see it now.');
+    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = '';
+    await loadJobs();
+  } finally {
+    go.disabled = false;
+    go.textContent = 'Cast job';
+  }
 });
 $('castf').addEventListener('input', castHint);
 
