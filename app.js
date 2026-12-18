@@ -181,7 +181,9 @@ function fileLine(j) {
   const list = files.filter(f => f.job_id === j.id);
   if (!list.length) return '';
   const pics = thumbRow(list);
-  if (isDispatcher || j.taken_by === me.id)
+  // In Job feed and My work everyone sees the printer's view: no download until taken.
+  // The dispatcher can always get their own files from Cast jobs.
+  if (j.taken_by === me.id || (isDispatcher && view === 'cast'))
     return pics + `<div class="files">${list.map(f => `<button type="button" data-dl="${f.id}" title="${esc(f.name)}">Download ${esc(f.name)}</button>`).join('')}</div>`;
   const total = list.reduce((a, f) => a + Number(f.size_bytes), 0);
   return pics + `<div class="files"><span class="sub">${list.length} print file${list.length > 1 ? 's' : ''} · ${mb(total)} · download after you take the job</span></div>`;
