@@ -1,6 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
-const APP_VERSION = '15';   // keep in step with ?v= in index.html
+const APP_VERSION = '16';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -199,12 +199,13 @@ async function analyse(file, colour) {
   const key = file;
   const hit = analysed.get(key);
   if (hit && hit.colour === colour) return hit;
-  let res = { thumb: null, stats: null, error: '', colour };
+  let res = { thumb: null, stats: null, size: null, error: '', colour };
   if (/\.(stl|3mf|obj)$/i.test(file.name)) {
     try {
       thumbMod = thumbMod || await import('./thumb.js?v=' + APP_VERSION);
       res.thumb = await thumbMod.makeThumb(file, colour);
       res.stats = thumbMod.lastStats;
+      res.size = thumbMod.lastSize;
       if (!res.thumb) res.error = thumbMod.lastError || 'could not draw it';
     } catch (e) {
       res.error = 'preview tool did not load (' + (e.message || e) + ')';
@@ -472,7 +473,7 @@ $('castf').addEventListener('submit', async e => {
       : noPreview.length
         ? `Job cast, but no preview for ${noPreview.join('; ')}`
         : 'Job cast. Matching printers can see it now.', failed.length || noPreview.length ? 12000 : 3500);
-    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; pickedFiles = []; analysed.clear(); autoHours = false; showPicked();
+    $('c-name').value = ''; $('c-notes').value = ''; $('c-files').value = ''; pickedFiles = []; analysed.clear(); autoHours = false; autoSize = false; showPicked();
     await loadJobs();
   } finally {
     go.disabled = false;
@@ -497,7 +498,16 @@ async function showPicked() {
   if (!pickedFiles.length) return;
   $('c-est').textContent = 'Measuring the files…';
   for (const f of [...pickedFiles]) { await analyse(f, $('c-col').value.trim()); renderPicked(); }
+  fillSize();
   fillHours();
+}
+// Largest part = the biggest width, depth or height of any attached file, rounded up.
+let autoSize = false;
+function fillSize() {
+  const sizes = pickedFiles.map(f => analysed.get(f)?.size).filter(n => n > 0);
+  if (!sizes.length) return;
+  $('c-size').value = Math.ceil(Math.max(...sizes));
+  autoSize = true;
 }
 function fillHours() {
   const stats = pickedFiles.map(f => analysed.get(f)?.stats).filter(hasStats);
@@ -508,7 +518,7 @@ function fillHours() {
   const h = estimateHours(stats, +$('c-qty').value || 1, 'fast');
   $('c-hrs').value = Math.max(0.5, Math.round(h * 2) / 2);
   autoHours = true;
-  $('c-est').textContent = `Print hours estimated from the file${stats.length > 1 ? 's' : ''} for a Fast printer (about ${fmtHours(h)}). Change it if you know better. Printers see an estimate for their own machines.`;
+  $('c-est').textContent = `Largest part and print hours filled in from the file${stats.length > 1 ? 's' : ''}. Hours are for a Fast printer (about ${fmtHours(h)}). Change either if you know better. Printers see an estimate for their own machines.`;
   castHint();
 }
 $('c-files').addEventListener('change', () => {
@@ -523,11 +533,13 @@ $('c-picked').addEventListener('click', e => {
   const f = pickedFiles.splice(+b.dataset.unpick, 1)[0];
   analysed.delete(f);
   renderPicked();
+  if (autoSize) fillSize();
   if (autoHours || !pickedFiles.length) fillHours();
 });
 
 $('c-qty').addEventListener('input', () => { if (autoHours) fillHours(); });
 $('c-hrs').addEventListener('input', () => { autoHours = false; });
+$('c-size').addEventListener('input', () => { autoSize = false; });
 
 $('zoom').addEventListener('click', e => { if (e.target === $('zoom')) $('zoom').hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('zoom').hidden = true; });

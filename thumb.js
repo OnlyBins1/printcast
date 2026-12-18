@@ -9,6 +9,7 @@ const SIZE = 480;
 export const PREVIEWABLE = ['stl', '3mf', 'obj'];
 export let lastError = '';
 export let lastStats = null;   // { volume_mm3, area_mm2, height_mm } of the last file
+export let lastSize = null;    // largest of width, depth and height, mm
 
 // Solid volume and surface area of every mesh, in world space (mm).
 function measure(obj) {
@@ -70,6 +71,7 @@ export async function makeThumb(file, colourName) {
   let renderer;
   lastError = '';
   lastStats = null;
+  lastSize = null;
   try {
     const obj = await load(file);
     if (!obj) { lastError = 'file could not be read'; return null; }
@@ -89,6 +91,7 @@ export async function makeThumb(file, colourName) {
     const size = box.getSize(new THREE.Vector3());
     const centre = box.getCenter(new THREE.Vector3());
     lastStats = { ...measure(obj), height_mm: size.y };
+    lastSize = Math.max(size.x, size.y, size.z);
     const wrap = new THREE.Group();
     obj.position.sub(new THREE.Vector3(centre.x, box.min.y, centre.z));
     wrap.add(obj);
