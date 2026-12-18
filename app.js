@@ -1,5 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
+const APP_VERSION = '12';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -167,7 +168,7 @@ async function thumbFor(file, colour) {
   thumbError = '';
   if (!/\.(stl|3mf|obj)$/i.test(file.name)) return null;
   try {
-    thumbMod = thumbMod || await import('./thumb.js');
+    thumbMod = thumbMod || await import('./thumb.js?v=' + APP_VERSION);
     const t = await thumbMod.makeThumb(file, colour);
     if (!t) thumbError = thumbMod.lastError || 'could not draw it';
     return t;
