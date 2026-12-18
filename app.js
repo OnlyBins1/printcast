@@ -1,6 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
-const APP_VERSION = '16';   // keep in step with ?v= in index.html
+const APP_VERSION = '17';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -61,15 +61,31 @@ const SPEEDS = {
 const hasStats = f => f && f.volume_mm3 > 0 && f.area_mm2 > 0 && f.height_mm > 0;
 // Walls and top/bottom are roughly 1 mm of solid plastic over the surface;
 // the inside is about 15% infill. Plus layer changes, and 5 minutes of warm-up.
+const plasticMm3 = f => {
+  const shell = Math.min(f.volume_mm3, f.area_mm2 * 1.0);
+  return shell + Math.max(0, f.volume_mm3 - shell) * 0.15;
+};
 function estimateHours(stats, qty, speed) {
   const s = SPEEDS[speed] || SPEEDS.fast;
   let sec = 0;
-  for (const f of stats) {
-    const shell = Math.min(f.volume_mm3, f.area_mm2 * 1.0);
-    const plastic = shell + Math.max(0, f.volume_mm3 - shell) * 0.15;
-    sec += plastic / s.flow + (f.height_mm / 0.2) * s.layerSec;
-  }
+  for (const f of stats) sec += plasticMm3(f) / s.flow + (f.height_mm / 0.2) * s.layerSec;
   return (sec * Math.max(1, qty) + 300) / 3600;
+}
+
+// Filament: grams from the material's density, metres of 1.75 mm filament.
+const DENSITY = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21, Nylon: 1.14 };
+function estimateFilament(stats, qty, material) {
+  const mm3 = stats.reduce((a, f) => a + plasticMm3(f), 0) * Math.max(1, qty);
+  return { grams: mm3 / 1000 * (DENSITY[material] || 1.24), metres: mm3 / (Math.PI * 0.875 ** 2) / 1000 };
+}
+const fmtGrams = g => g < 10 ? `${Math.max(1, Math.round(g))} g` : g < 1000 ? `${Math.round(g / 5) * 5} g` : `${(g / 1000).toFixed(1)} kg`;
+const fmtMetres = m => m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`;
+
+function filamentLine(j) {
+  const stats = files.filter(f => f.job_id === j.id && hasStats(f));
+  if (!stats.length) return '';
+  const { grams, metres } = estimateFilament(stats, j.qty, j.material);
+  return `<p class="est">Filament: about <i>${fmtGrams(grams)}</i> (${fmtMetres(metres)}) of ${esc(j.material)}</p>`;
 }
 const fmtHours = h => h < 1 ? `${Math.max(5, Math.round(h * 12) * 5)} min` : `${(Math.round(h * 2) / 2).toString()} h`;
 
@@ -236,6 +252,7 @@ function jobCard(j, actions = '', extra = '') {
       <span>×<i>${esc(j.qty)}</i></span><span><i>${esc(j.print_hours)}</i> h printing</span>
       <span>up to <i>${esc(j.max_part_mm)}</i> mm</span><span><i>${esc(dueText(j.due_date))}</i></span><span>${esc(j.ship)}</span></div>
     ${view === 'feed' || view === 'work' ? estimateLine(j) : ''}
+    ${filamentLine(j)}
     ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}
     ${fileLine(j)}
     ${actions ? `<div class="act">${actions}</div>` : ''}
@@ -518,7 +535,8 @@ function fillHours() {
   const h = estimateHours(stats, +$('c-qty').value || 1, 'fast');
   $('c-hrs').value = Math.max(0.5, Math.round(h * 2) / 2);
   autoHours = true;
-  $('c-est').textContent = `Largest part and print hours filled in from the file${stats.length > 1 ? 's' : ''}. Hours are for a Fast printer (about ${fmtHours(h)}). Change either if you know better. Printers see an estimate for their own machines.`;
+  const fil = estimateFilament(stats, +$('c-qty').value || 1, $('c-mat').value);
+  $('c-est').textContent = `Largest part and print hours filled in from the file${stats.length > 1 ? 's' : ''}. Hours are for a Fast printer (about ${fmtHours(h)}). Filament: about ${fmtGrams(fil.grams)} (${fmtMetres(fil.metres)}). Change either if you know better. Printers see an estimate for their own machines.`;
   castHint();
 }
 $('c-files').addEventListener('change', () => {
@@ -538,6 +556,7 @@ $('c-picked').addEventListener('click', e => {
 });
 
 $('c-qty').addEventListener('input', () => { if (autoHours) fillHours(); });
+$('c-mat').addEventListener('change', () => { if (autoHours) fillHours(); });
 $('c-hrs').addEventListener('input', () => { autoHours = false; });
 $('c-size').addEventListener('input', () => { autoSize = false; });
 
