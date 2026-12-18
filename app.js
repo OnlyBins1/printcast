@@ -1,6 +1,6 @@
 // PrintCast app. Plain script, no build step.
 {
-const APP_VERSION = '12';   // keep in step with ?v= in index.html
+const APP_VERSION = '13';   // keep in step with ?v= in index.html
 const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
 const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
 const $ = id => document.getElementById(id);
@@ -149,10 +149,10 @@ async function loadJobs() {
 
 // ---------- Rendering ----------
 const TABS = () => [
+  ...(isDispatcher ? [['cast', 'Cast jobs']] : []),
   ['feed', 'Job feed'],
   ['work', 'My work'],
-  ['printers', 'My printers'],
-  ...(isDispatcher ? [['cast', 'Cast jobs']] : [])
+  ['printers', 'My printers']
 ];
 
 const okThumb = t => typeof t === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t);
