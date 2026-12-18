@@ -211,12 +211,18 @@ function render() {
   // Cast (dispatcher)
   if (isDispatcher) {
     const mine = jobs.filter(j => j.created_by === me.id);
+    const done = mine.filter(j => j.status === 'delivered' || j.status === 'cancelled').length;
+    $('clear-done').hidden = !done;
+    delete $('clear-done').dataset.armed;
+    $('clear-done').textContent = `Remove all finished (${done})`;
     $('mine').innerHTML = mine.length ? mine.map(j => {
       const n = passes.filter(p => p.job_id === j.id).length;
       const who = j.taken_by ? ` · ${esc(handles[j.taken_by] || 'a printer')}` : '';
       let act = '';
-      if (j.status === 'open') act = `<button type="button" data-cancel="${j.id}">Cancel job</button>`;
-      if (j.status === 'shipped' || j.status === 'printing' || j.status === 'taken') act = `<button type="button" class="go" data-delivered="${j.id}">Confirm delivered</button>`;
+      const cancel = `<button type="button" data-cancel="${j.id}" data-confirm="Tap again to cancel">Cancel job</button>`;
+      if (j.status === 'open') act = cancel;
+      if (j.status === 'shipped' || j.status === 'printing' || j.status === 'taken') act = cancel + `<button type="button" class="go" data-delivered="${j.id}">Confirm delivered</button>`;
+      if (j.status === 'delivered' || j.status === 'cancelled') act = `<button type="button" data-remove="${j.id}" data-confirm="Tap again to remove">Remove</button>`;
       const tag = `<span class="tag ${j.status === 'open' ? 'open' : j.status === 'delivered' ? 'done' : ''}">${STATUS[j.status]}${who}</span>`;
       return jobCard(j, act, ` · ${tag} · ${n} passed${j.tracking ? ' · tracking ' + esc(j.tracking) : ''}`);
     }).join('') : `<div class="empty">Jobs you cast show up here with who took them.</div>`;
@@ -235,6 +241,24 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const d = b.dataset;
   if (b.id === 'out') { await sb.auth.signOut(); return; }
+
+  // Buttons that delete or cancel need a second tap within 4 seconds.
+  if (d.confirm && !d.armed) {
+    d.armed = '1';
+    d.label = b.textContent;
+    b.textContent = d.confirm;
+    setTimeout(() => { if (b.isConnected) { b.textContent = d.label; delete b.dataset.armed; } }, 4000);
+    return;
+  }
+  if (d.remove || b.id === 'clear-done') {
+    b.disabled = true;
+    const ids = d.remove ? [+d.remove]
+      : jobs.filter(j => j.created_by === me.id && (j.status === 'delivered' || j.status === 'cancelled')).map(j => j.id);
+    const n = await removeJobs(ids);
+    toast(n === ids.length ? `Removed ${n} job${n === 1 ? '' : 's'}.` : `Removed ${n} of ${ids.length} jobs. Try again for the rest.`);
+    await loadJobs();
+    return;
+  }
   if (d.view) { view = d.view; render(); window.scrollTo(0, 0); return; }
 
   if (d.dl) {
@@ -282,6 +306,21 @@ document.addEventListener('click', async e => {
     render();
   }
 });
+
+// Delete jobs and their print files. Files go first, so none are left orphaned.
+async function removeJobs(ids) {
+  let n = 0;
+  for (const id of ids) {
+    const paths = files.filter(f => f.job_id === id).map(f => f.path);
+    if (paths.length) {
+      const { error } = await sb.storage.from('job-files').remove(paths);
+      if (error) continue;
+    }
+    const { error } = await sb.from('jobs').delete().eq('id', id);
+    if (!error) n++;
+  }
+  return n;
+}
 
 $('machf').addEventListener('submit', async e => {
   e.preventDefault();
