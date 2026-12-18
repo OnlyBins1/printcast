@@ -1,0 +1,303 @@
+// PrintCast app. Plain script, no build step.
+{
+const MATS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon'];
+const sb = window.supabase.createClient(window.PRINTCAST.url, window.PRINTCAST.key);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const money = c => '$' + (c / 100).toFixed(c % 100 ? 2 : 0);
+
+// ---------- State ----------
+let me = null;          // { id, handle }
+let isDispatcher = false;
+let machines = [];      // my machines
+let jobs = [];
+let passes = [];        // { job_id, printer_id }
+let handles = {};       // user id -> handle
+let view = 'feed';
+let signUpMode = false;
+
+// ---------- Small helpers ----------
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+function localISO(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function daysUntil(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const due = new Date(y, m - 1, d);
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  return Math.round((due - t) / 86400000);
+}
+function dueText(dateStr) {
+  const n = daysUntil(dateStr);
+  return n < 0 ? `${-n} days late` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due in ${n} days`;
+}
+function ago(ts) {
+  const m = Math.round((Date.now() - new Date(ts)) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+const fits = j => machines.some(m => m.materials.includes(j.material) && m.bed_mm >= j.max_part_mm);
+const STATUS = { open: 'Open', taken: 'Taken', printing: 'Printing', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' };
+
+// ---------- Sign in / sign up ----------
+function setMode(up) {
+  signUpMode = up;
+  $('tab-in').setAttribute('aria-pressed', String(!up));
+  $('tab-up').setAttribute('aria-pressed', String(up));
+  $('handle-l').hidden = !up;
+  $('auth-go').textContent = up ? 'Create account' : 'Sign in';
+  $('password').autocomplete = up ? 'new-password' : 'current-password';
+  $('auth-msg').textContent = '';
+}
+$('tab-in').addEventListener('click', () => setMode(false));
+$('tab-up').addEventListener('click', () => setMode(true));
+
+$('authf').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('auth-msg');
+  msg.className = 'msg'; msg.textContent = '';
+  $('auth-go').disabled = true;
+  const email = $('email').value.trim(), password = $('password').value;
+  try {
+    if (signUpMode) {
+      const { data, error } = await sb.auth.signUp({
+        email, password,
+        options: { data: { handle: $('handle').value.trim() }, emailRedirectTo: location.origin + location.pathname }
+      });
+      if (error) throw error;
+      if (!data.session) {
+        msg.className = 'msg ok';
+        msg.textContent = 'Check your email and tap the link to finish signing up.';
+      }
+    } else {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    }
+  } catch (err) {
+    msg.textContent = err.message || 'Something went wrong.';
+  } finally {
+    $('auth-go').disabled = false;
+  }
+});
+
+// ---------- Loading data ----------
+async function loadMe(user) {
+  const [{ data: prof }, { data: disp }, { data: mach }] = await Promise.all([
+    sb.from('profiles').select('id, handle').eq('id', user.id).maybeSingle(),
+    sb.from('dispatchers').select('user_id').eq('user_id', user.id).maybeSingle(),
+    sb.from('machines').select('*').eq('owner_id', user.id).order('id')
+  ]);
+  me = prof || { id: user.id, handle: user.email };
+  isDispatcher = !!disp;
+  machines = mach || [];
+  view = isDispatcher ? 'cast' : machines.length ? 'feed' : 'printers';
+}
+
+async function loadJobs() {
+  if (!me) return;
+  const [{ data: j, error }, { data: p }, { data: h }] = await Promise.all([
+    sb.from('jobs').select('*').order('created_at', { ascending: false }),
+    sb.from('job_passes').select('job_id, printer_id'),
+    sb.from('profiles').select('id, handle')
+  ]);
+  if (error) { toast('Could not load jobs: ' + error.message); return; }
+  jobs = j || [];
+  passes = p || [];
+  handles = Object.fromEntries((h || []).map(x => [x.id, x.handle]));
+  render();
+}
+
+// ---------- Rendering ----------
+const TABS = () => [
+  ['feed', 'Job feed'],
+  ['work', 'My work'],
+  ['printers', 'My printers'],
+  ...(isDispatcher ? [['cast', 'Cast jobs']] : [])
+];
+
+function jobCard(j, actions = '', extra = '') {
+  const rate = (j.pay_cents / 100 / j.print_hours).toFixed(2);
+  return `<article class="job">
+    <div><div class="jn">${esc(j.name)}</div><div class="sub">Cast ${esc(ago(j.created_at))}${extra}</div></div>
+    <div><div class="pay">${money(j.pay_cents)}</div><div class="rate">$${rate} / print hr</div></div>
+    <div class="spec"><span><i>${esc(j.material)}</i></span><span><i>${esc(j.color)}</i></span>
+      <span>×<i>${esc(j.qty)}</i></span><span><i>${esc(j.print_hours)}</i> h printing</span>
+      <span>up to <i>${esc(j.max_part_mm)}</i> mm</span><span><i>${esc(dueText(j.due_date))}</i></span><span>${esc(j.ship)}</span></div>
+    ${j.notes ? `<p class="note">${esc(j.notes)}</p>` : ''}
+    ${actions ? `<div class="act">${actions}</div>` : ''}
+  </article>`;
+}
+
+function render() {
+  $('me').innerHTML = `${esc(me.handle)}${isDispatcher ? ' · dispatcher' : ''} <button type="button" id="out">Sign out</button>`;
+  $('tabs').innerHTML = TABS().map(([k, t]) => `<button type="button" data-view="${k}" aria-pressed="${k === view}">${t}</button>`).join('');
+  for (const [k] of [['feed'], ['work'], ['printers'], ['cast']]) $('v-' + k).hidden = k !== view;
+
+  // Feed
+  const passed = new Set(passes.filter(p => p.printer_id === me.id).map(p => p.job_id));
+  const feed = jobs.filter(j => j.status === 'open' && fits(j) && !passed.has(j.id));
+  $('feed-rig').textContent = machines.length
+    ? `Showing jobs that fit: ${machines.map(m => m.model).join(', ')}`
+    : '';
+  $('feed').innerHTML = !machines.length
+    ? `<div class="empty">Add your printer first, so we only show jobs it can handle.<br><br><button type="button" class="go" data-view="printers">Add a printer</button></div>`
+    : feed.length
+      ? feed.map(j => jobCard(j, `<button type="button" data-pass="${j.id}">Pass</button><button type="button" class="go" data-take="${j.id}">Take for ${money(j.pay_cents)}</button>`)).join('')
+      : `<div class="empty">No open jobs that fit your printers right now.<br>New ones appear here as soon as they're cast.</div>`;
+
+  // My work
+  const work = jobs.filter(j => j.taken_by === me.id);
+  $('work').innerHTML = work.length ? work.map(j => {
+    let act = '';
+    if (j.status === 'taken') act = `<button type="button" class="go" data-adv="printing" data-id="${j.id}">Start printing</button>`;
+    if (j.status === 'taken' || j.status === 'printing')
+      act += `<input id="trk-${j.id}" placeholder="Tracking number (optional)" aria-label="Tracking number"><button type="button" data-adv="shipped" data-id="${j.id}">Mark shipped</button>`;
+    const tag = `<span class="tag ${j.status === 'delivered' ? 'done' : ''}">${STATUS[j.status]}</span>`;
+    return jobCard(j, act, ` · ${tag}${j.tracking ? ' · tracking ' + esc(j.tracking) : ''}`);
+  }).join('') : `<div class="empty">Jobs you take show up here.</div>`;
+
+  // My printers
+  $('machines').innerHTML = machines.length ? machines.map(m => `<div class="mach"><div><b>${esc(m.model)}</b><div class="sub">${esc(m.bed_mm)} mm bed · ${esc(m.materials.join(', ') || 'no materials')}</div></div><button type="button" data-delm="${m.id}">Remove</button></div>`).join('') : '';
+
+  // Cast (dispatcher)
+  if (isDispatcher) {
+    const mine = jobs.filter(j => j.created_by === me.id);
+    $('mine').innerHTML = mine.length ? mine.map(j => {
+      const n = passes.filter(p => p.job_id === j.id).length;
+      const who = j.taken_by ? ` · ${esc(handles[j.taken_by] || 'a printer')}` : '';
+      let act = '';
+      if (j.status === 'open') act = `<button type="button" data-cancel="${j.id}">Cancel job</button>`;
+      if (j.status === 'shipped' || j.status === 'printing' || j.status === 'taken') act = `<button type="button" class="go" data-delivered="${j.id}">Confirm delivered</button>`;
+      const tag = `<span class="tag ${j.status === 'open' ? 'open' : j.status === 'delivered' ? 'done' : ''}">${STATUS[j.status]}${who}</span>`;
+      return jobCard(j, act, ` · ${tag} · ${n} passed${j.tracking ? ' · tracking ' + esc(j.tracking) : ''}`);
+    }).join('') : `<div class="empty">Jobs you cast show up here with who took them.</div>`;
+  }
+  castHint();
+}
+
+function castHint() {
+  const pay = +$('c-pay').value, hrs = +$('c-hrs').value;
+  $('cast-hint').textContent = pay && hrs ? `$${(pay / hrs).toFixed(2)} per print hour` : '';
+}
+
+// ---------- Actions ----------
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (b.id === 'out') { await sb.auth.signOut(); return; }
+  if (d.view) { view = d.view; render(); window.scrollTo(0, 0); return; }
+
+  if (d.take) {
+    b.disabled = true;
+    const { error } = await sb.rpc('take_job', { p_job: +d.take });
+    if (error) toast(error.message.includes('already took') ? 'Too slow — someone else took that one.' : error.message);
+    else { toast('Job is yours. It\'s under My work.'); }
+    await loadJobs();
+  }
+  if (d.pass) {
+    b.disabled = true;
+    const { error } = await sb.from('job_passes').insert({ job_id: +d.pass });
+    if (error) toast(error.message);
+    await loadJobs();
+  }
+  if (d.adv) {
+    b.disabled = true;
+    const trk = $('trk-' + d.id)?.value.trim() || null;
+    const { error } = await sb.rpc('advance_job', { p_job: +d.id, p_status: d.adv, p_tracking: d.adv === 'shipped' ? trk : null });
+    if (error) toast(error.message); else toast(d.adv === 'shipped' ? 'Marked shipped.' : 'Marked printing.');
+    await loadJobs();
+  }
+  if (d.cancel || d.delivered) {
+    b.disabled = true;
+    const id = +(d.cancel || d.delivered);
+    const { error } = await sb.from('jobs').update({ status: d.cancel ? 'cancelled' : 'delivered' }).eq('id', id);
+    if (error) toast(error.message);
+    await loadJobs();
+  }
+  if (d.delm) {
+    b.disabled = true;
+    const { error } = await sb.from('machines').delete().eq('id', +d.delm);
+    if (error) toast(error.message);
+    machines = machines.filter(m => m.id !== +d.delm);
+    render();
+  }
+});
+
+$('machf').addEventListener('submit', async e => {
+  e.preventDefault();
+  const mats = [...document.querySelectorAll('#m-mats input:checked')].map(i => i.value);
+  if (!mats.length) { toast('Tick at least one material.'); return; }
+  const { data, error } = await sb.from('machines')
+    .insert({ model: $('m-model').value.trim(), bed_mm: +$('m-bed').value, materials: mats })
+    .select().single();
+  if (error) { toast(error.message); return; }
+  machines.push(data);
+  $('m-model').value = '';
+  toast('Printer added. Matching jobs now show in your feed.');
+  render();
+});
+
+$('castf').addEventListener('submit', async e => {
+  e.preventDefault();
+  const row = {
+    name: $('c-name').value.trim(), material: $('c-mat').value, color: $('c-col').value.trim(),
+    qty: +$('c-qty').value, print_hours: +$('c-hrs').value, max_part_mm: +$('c-size').value,
+    due_date: $('c-due').value, pay_cents: Math.round(+$('c-pay').value * 100),
+    ship: $('c-ship').value, notes: $('c-notes').value.trim()
+  };
+  const { error } = await sb.from('jobs').insert(row);
+  if (error) { toast(error.message); return; }
+  toast('Job cast. Matching printers can see it now.');
+  $('c-name').value = ''; $('c-notes').value = '';
+  await loadJobs();
+});
+$('castf').addEventListener('input', castHint);
+
+// ---------- Live updates ----------
+let channel = null, poll = null, pending = null;
+const soon = () => { clearTimeout(pending); pending = setTimeout(loadJobs, 300); };
+function startLive() {
+  channel = sb.channel('jobs-feed')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'jobs' }, soon)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'job_passes' }, soon)
+    .subscribe();
+  // A job taken by someone else stops being visible, so no live event reaches
+  // other printers; a light refresh covers that.
+  poll = setInterval(loadJobs, 20000);
+}
+function stopLive() {
+  if (channel) sb.removeChannel(channel);
+  clearInterval(poll);
+  channel = poll = null;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me) loadJobs(); });
+
+// ---------- Start ----------
+$('c-mat').innerHTML = MATS.map(m => `<option>${m}</option>`).join('');
+$('m-mats').innerHTML = MATS.map(m => `<label><input type="checkbox" value="${m}" ${m === 'PLA' || m === 'PETG' ? 'checked' : ''}>${m}</label>`).join('');
+const due = new Date(); due.setDate(due.getDate() + 3);
+$('c-due').value = localISO(due);
+
+async function onSession(session) {
+  if (!session) {
+    stopLive(); me = null;
+    $('app').hidden = true; $('auth').hidden = false; $('me').innerHTML = '';
+    return;
+  }
+  if (me && me.id === session.user.id) return;
+  await loadMe(session.user);
+  $('auth').hidden = true; $('app').hidden = false;
+  await loadJobs();
+  stopLive(); startLive();
+}
+sb.auth.onAuthStateChange((_evt, session) => { setTimeout(() => onSession(session), 0); });
+}

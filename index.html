@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17181b">
+<title>PrintCast</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <b>PrintCast</b>
+  <span id="me"></span>
+</header>
+
+<main id="auth" hidden>
+  <h1>Print jobs, cast to your network</h1>
+  <p class="mut">Sign in to see jobs and take them, or create an account if you were invited.</p>
+  <div class="seg" role="tablist">
+    <button type="button" id="tab-in" aria-pressed="true">Sign in</button>
+    <button type="button" id="tab-up" aria-pressed="false">Create account</button>
+  </div>
+  <form id="authf" class="card">
+    <label id="handle-l" hidden>Display name<input id="handle" autocomplete="nickname" placeholder="e.g. layerlord"></label>
+    <label>Email<input id="email" type="email" autocomplete="email" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" minlength="6" required></label>
+    <button class="go" type="submit" id="auth-go">Sign in</button>
+    <p class="msg" id="auth-msg" role="status"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <nav class="tabs" id="tabs"></nav>
+
+  <section id="v-feed" class="view">
+    <p class="mut" id="feed-rig"></p>
+    <div id="feed" class="list" aria-live="polite"></div>
+  </section>
+
+  <section id="v-work" class="view">
+    <div id="work" class="list"></div>
+  </section>
+
+  <section id="v-printers" class="view">
+    <form id="machf" class="card">
+      <h2>Add a printer</h2>
+      <label>Model<input id="m-model" required placeholder="e.g. Bambu Lab P1S"></label>
+      <label>Largest bed side, mm<input id="m-bed" type="number" min="1" required value="256"></label>
+      <fieldset><legend>Materials it can print</legend><div id="m-mats" class="chips"></div></fieldset>
+      <button class="go" type="submit">Add printer</button>
+    </form>
+    <div id="machines" class="list"></div>
+  </section>
+
+  <section id="v-cast" class="view">
+    <form id="castf" class="card grid2">
+      <h2 class="w">Cast a job</h2>
+      <label class="w">Job name<input id="c-name" required></label>
+      <label>Material<select id="c-mat"></select></label>
+      <label>Colour<input id="c-col" required value="Black"></label>
+      <label>Quantity<input id="c-qty" type="number" min="1" value="1" required></label>
+      <label>Print hours, total<input id="c-hrs" type="number" min="0.5" step="0.5" value="2" required></label>
+      <label>Largest part, mm<input id="c-size" type="number" min="1" value="100" required></label>
+      <label>Due date<input id="c-due" type="date" required></label>
+      <label>You pay, $<input id="c-pay" type="number" min="1" step="0.01" value="20" required></label>
+      <label>Ships to<select id="c-ship"><option>Local pickup</option><option>Printer ships to me</option><option>Printer ships to customer</option></select></label>
+      <label class="w">Notes for the printer<textarea id="c-notes"></textarea></label>
+      <div class="w row"><button class="go" type="submit">Cast job</button><span class="mut" id="cast-hint"></span></div>
+    </form>
+    <h2>Your cast jobs</h2>
+    <div id="mine" class="list"></div>
+  </section>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="config.js"></script>
+<script src="vendor/supabase-2.45.4.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
