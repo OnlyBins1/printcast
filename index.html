@@ -79,11 +79,11 @@
       <label class="w">Job name<input id="c-name" required></label>
       <label>Material<select id="c-mat"></select></label>
       <label>Colour<input id="c-col" required value="Black"></label>
-      <label>Quantity<input id="c-qty" type="number" min="1" value="1" required></label>
+      <label>Quantity<input id="c-qty" type="number" min="1" required autocomplete="off"></label>
       <label>Print hours, total<input id="c-hrs" type="number" min="0.5" step="0.5" value="2" required></label>
-      <label>Largest part, mm<input id="c-size" type="number" min="1" value="100" required></label>
+      <label>Largest part, mm<input id="c-size" type="number" min="1" required autocomplete="off"></label>
       <label>Due date<input id="c-due" type="date" required></label>
-      <label>You pay, $<input id="c-pay" type="number" min="1" step="0.01" value="20" required></label>
+      <label>You pay, $<input id="c-pay" type="number" min="1" step="0.01" required autocomplete="off"></label>
       <label>Ships to<select id="c-ship"><option>Local pickup</option><option>Printer ships to me</option><option>Printer ships to customer</option></select></label>
       <label class="w">Notes for the printer<textarea id="c-notes"></textarea></label>
       <div class="w files-in"><span>Print files: STL, 3MF, STEP, OBJ or G-code, up to 50 MB each</span><input id="c-files" type="file" multiple class="sr"><label for="c-files" class="addf">Add files</label></div>
